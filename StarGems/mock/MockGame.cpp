@@ -75,6 +75,8 @@ void MockGame::newBoard() {
 }
 
 State MockGame::start() {
+    for (int i = 0; i < ItemCount; ++i)
+        used[i] = false;
     s = State{};
     if (fixed) {
         s.board = demoBoard;
@@ -94,11 +96,49 @@ Turn MockGame::swap(Cell a, Cell b) {
         return t;
     auto &board = s.board;
     std::swap(board[a.r][a.c], board[b.r][b.c]);
+    return resolve(t, false, {});
+}
+
+// 每局各一次。道具不能绕过固定演示，也不能在结算后使用。
+bool MockGame::useItem(Item item, Cell at, Turn &turn) {
+    if (fixed || s.result != Result::Playing || item < 0 || item >= ItemCount || used[item])
+        return false;
+    turn = {};
+    if (item == Bomb) {
+        if (!at.valid())
+            return false;
+        turn.finalState = s;
+        turn = resolve(turn, true, at);
+    } else {
+        if (item == Refresh) {
+            newBoard();
+            turn.shuffled = true;
+        } else {
+            s.steps += 3;
+        }
+        turn.finalState = s;
+    }
+    used[item] = true;
+    return true;
+}
+
+// 炸弹仅改变第一轮消除范围。后续下落、补位、连锁和结算与普通交换共用。
+Turn MockGame::resolve(Turn t, bool bomb, Cell at) {
+    Board &board = s.board;
     for (int i = 0;; ++i) {
         Round round;
         if (fixed && i == int(clears.size()))
             break;
-        round.clear = fixed ? clears[i] : matches(board);
+        if (bomb && i == 0) {
+            for (int r = at.r - 1; r <= at.r + 1; ++r)
+                for (int c = at.c - 1; c <= at.c + 1; ++c) {
+                    Cell cell{r, c};
+                    if (cell.valid())
+                        round.clear.push_back(cell);
+                }
+        } else {
+            round.clear = fixed ? clears[i] : matches(board);
+        }
         if (round.clear.empty())
             break;
         round.points = int(round.clear.size()) * 30 * (i + 1);
@@ -130,7 +170,8 @@ Turn MockGame::swap(Cell a, Cell b) {
         s = t.finalState;
         return t;
     }
-    --s.steps;
+    if (!bomb)
+        --s.steps;
     if (s.score >= s.target)
         s.result = Result::Win;
     else if (!s.steps)

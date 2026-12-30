@@ -12,9 +12,11 @@ add_library(GameUI OBJECT
     ui/GameWindow.cpp ui/GameWindow.h ui/Art.h ui/Layout.h ui/Hud.cpp ui/Board.cpp
     animation/Playback.cpp animation/Playback.h effects/Effects.cpp effects/Effects.h
     audio/Sound.cpp audio/Sound.h dialogs/Overlay.cpp dialogs/Overlay.h
+    dialogs/Ranking.cpp dialogs/Ranking.h dialogs/rankdialog.ui
     resources/art.qrc)
+set_target_properties(GameUI PROPERTIES AUTOUIC ON)
 target_link_libraries(GameUI PUBLIC Qt6::Widgets Qt6::Multimedia)
-add_executable(StarGems WIN32 main.cpp)
+add_executable(StarGems WIN32 MACOSX_BUNDLE main.cpp)
 target_link_libraries(StarGems PRIVATE GameUI)
 include(CTest)
 if(BUILD_TESTING)
@@ -25,4 +27,5 @@ if(BUILD_TESTING)
     else()
         add_test(NAME GameChecks COMMAND StarGemsTests -platform offscreen)
     endif()
+    set_tests_properties(GameChecks PROPERTIES TIMEOUT 60)
 endif()

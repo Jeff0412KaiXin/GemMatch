@@ -39,9 +39,12 @@ struct Turn {
     State finalState;          // 所有连锁结束后的状态
     bool shuffled = false;
 };
+enum Item { Bomb, Refresh, ExtraSteps, ItemCount };
 class Game {
   public:
     virtual ~Game() = default;
+    // 旧后端可以继续编译。实现道具时，成功才写入 turn 并返回 true。
+    virtual bool useItem(Item, Cell, Turn &) { return false; }
     virtual State start() = 0;
     virtual Turn swap(Cell a, Cell b) = 0;
     virtual std::optional<Pair> hint() const { return {}; }

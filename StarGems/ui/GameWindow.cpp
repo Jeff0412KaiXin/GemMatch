@@ -2,6 +2,7 @@
 #include "Layout.h"
 #include "Art.h"
 #include "../dialogs/Overlay.h"
+#include "../dialogs/Ranking.h"
 #include "../mock/MockGame.h"
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -34,6 +35,9 @@ GameWindow::GameWindow(std::unique_ptr<Game> game, bool isDemo, bool silent)
 
 void GameWindow::restart() {
     rules = finished = false;
+    armed = submitted = manualShuffle = false;
+    for (int i = 0; i < ItemCount; ++i)
+        spent[i] = false;
     selected = hover = {};
     effects = {};
     shake = messageTime = hintTime = 0;
@@ -46,7 +50,44 @@ void GameWindow::changeMode() {
     demo = !demo;
     restart();
 }
+void GameWindow::openRanking() {
+    if (anim.busy() || rules)
+        return;
+    armed = false;
+    int points = finished && !demo && !submitted ? anim.shown.score : -1;
+    if (showRanking(this, points, player))
+        submitted = true;
+    update();
+}
+
+void GameWindow::useItem(Item item, Cell at) {
+    if (rules || finished || demo || anim.busy() || spent[item])
+        return;
+    selected = {};
+    suggestion.reset();
+    if (item == Bomb && !at.valid()) {
+        armed = !armed;
+        toast(armed ? "点击爆破中心，Esc 取消" : "已取消炸弹");
+        return;
+    }
+    armed = false;
+    Turn data;
+    if (!engine().useItem(item, at, data)) {
+        toast("当前无法使用该道具");
+        return;
+    }
+    spent[item] = true;
+    messageTime = 0;
+    manualShuffle = item == Refresh;
+    anim.playItem(data);
+    if (item == ExtraSteps)
+        toast("剩余步数 +3");
+    if (anim.phase == Playback::Clear)
+        transition(Playback::Idle);
+}
+
 void GameWindow::showHint() {
+    armed = false;
     selected = {};
     suggestion = engine().hint();
     hintTime = 3.5;
@@ -61,6 +102,11 @@ void GameWindow::toast(QString s) {
 void GameWindow::click(Cell cell) {
     if (anim.busy() || rules || finished)
         return;
+    if (armed) {
+        if (cell.valid())
+            useItem(Bomb, cell);
+        return;
+    }
     if (!cell.valid() || selected == cell) {
         selected = {};
         return;
@@ -98,7 +144,8 @@ void GameWindow::transition(Playback::Phase previous) {
         if (previous == P::Return)
             toast(demo ? "请交换标记的两颗宝石" : "未形成三连，步数不变");
         if (previous == P::Shuffle)
-            toast("无可用交换，已重新排布");
+            toast(manualShuffle ? "棋盘已刷新" : "无可用交换，已重新排布");
+        manualShuffle = false;
         finished = anim.shown.result != Result::Playing;
         if (finished)
             sound.play(anim.shown.result == Result::Win ? Sound::Win : Sound::Lose);
@@ -140,7 +187,11 @@ void GameWindow::mousePressEvent(QMouseEvent *e) {
         return;
     mouse = view().inverted().map(e->position());
     if (rules || finished) {
-        if (overlay::accept.contains(mouse)) {
+        if (finished && overlay::rankBox(demo).contains(mouse))
+            openRanking();
+        else if (finished && demo && overlay::back.contains(mouse))
+            changeMode();
+        else if (overlay::retryBox(rules, demo).contains(mouse)) {
             if (rules)
                 rules = false;
             else
@@ -155,11 +206,22 @@ void GameWindow::mousePressEvent(QMouseEvent *e) {
     }
     if (anim.busy())
         return;
-    if (mode.contains(mouse))
+    if (!demo) {
+        for (int i = 0; i < ItemCount; ++i)
+            if (items[i].contains(mouse)) {
+                useItem(Item(i));
+                update();
+                return;
+            }
+    }
+    if (rankButton.contains(mouse))
+        openRanking();
+    else if (mode.contains(mouse))
         changeMode();
-    else if (help.contains(mouse))
+    else if (help.contains(mouse)) {
+        armed = false;
         rules = true;
-    else if (reset.contains(mouse))
+    } else if (reset.contains(mouse))
         restart();
     else if (hint.contains(mouse))
         showHint();
@@ -171,10 +233,17 @@ void GameWindow::mouseMoveEvent(QMouseEvent *e) {
     mouse = view().inverted().map(e->position());
     hover = cellAt(mouse);
     bool hand = (rules || finished)
-                    ? overlay::accept.contains(mouse)
+                    ? overlay::retryBox(rules, demo).contains(mouse) || (finished && overlay::rankBox(demo).contains(mouse)) ||
+                      (finished && demo && overlay::back.contains(mouse))
                     : (speaker.contains(mouse) ||
                        (!anim.busy() && (hover.valid() || mode.contains(mouse) || help.contains(mouse) ||
                                          hint.contains(mouse) || reset.contains(mouse))));
+    if (!rules && !finished && !anim.busy()) {
+        hand = hand || rankButton.contains(mouse);
+        for (int i = 0; i < ItemCount; ++i)
+            if (!demo && !spent[i] && items[i].contains(mouse))
+                hand = true;
+    }
     setCursor(hand ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
 void GameWindow::leaveEvent(QEvent *) {
@@ -193,7 +262,8 @@ void GameWindow::keyPressEvent(QKeyEvent *e) {
     if (anim.busy())
         return;
     if (k == Qt::Key_Escape) {
-        rules = false;
+        rules = armed = false;
+        messageTime = 0;
         selected = {};
         if (!demo)
             suggestion.reset();
@@ -204,15 +274,18 @@ void GameWindow::keyPressEvent(QKeyEvent *e) {
             rules = false;
         return;
     }
-    if (k == Qt::Key_D)
+    if (k == Qt::Key_L)
+        openRanking();
+    else if (k == Qt::Key_D)
         changeMode();
     else if (k == Qt::Key_R || (finished && k == Qt::Key_Return))
         restart();
     else if (!finished && k == Qt::Key_H)
         showHint();
-    else if (!finished && k == Qt::Key_F1)
+    else if (!finished && k == Qt::Key_F1) {
+        armed = false;
         rules = true;
-    else if (!finished && demo && k == Qt::Key_Space) {
+    } else if (!finished && demo && k == Qt::Key_Space) {
         selected = {};
         if (auto p = engine().hint()) {
             click(p->first);
@@ -234,6 +307,6 @@ void GameWindow::paintEvent(QPaintEvent *) {
     effects.draw(p);
     p.restore();
     if (rules || finished)
-        overlay::draw(p, anim.shown, rules, demo, mouse);
+        overlay::draw(p, anim.shown, rules, demo, mouse, submitted);
 }
 } // namespace gems

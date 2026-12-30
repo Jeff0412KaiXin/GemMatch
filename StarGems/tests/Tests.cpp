@@ -3,6 +3,13 @@
 #include "../ui/Layout.h"
 #include "../dialogs/Overlay.h"
 #include <QApplication>
+#include "../dialogs/Ranking.h"
+#include <QTemporaryDir>
+#include <QPushButton>
+#include <QLineEdit>
+#include <QTableWidget>
+#include <QStandardPaths>
+
 #include <QMouseEvent>
 #include <QFile>
 #include <QFontDatabase>
@@ -87,6 +94,62 @@ static void games() {
     CHECK(wins > 0 && losses > 0);
     std::printf("%d turns, %d wins, %d losses\n", total, wins, losses);
 }
+static void rankingChecks() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    QString path = temp.filePath("scores.json");
+    Ranking list;
+    CHECK(list.load(path) && list.count == 0);
+    CHECK(list.insert("   ", 8) == -1 && list.insert("A", -1) == -1);
+    CHECK(list.insert("  甲  ", 90) == 1 && list.insert("乙", 90) == 2);
+    for (int i = 0; i < 8; ++i)
+        CHECK(list.insert("C", i) == 3);
+    CHECK(list.count == 10 && list.insert("D", 0) == 0);
+    CHECK(list.insert("E", 800) == 1 && list.count == 10);
+    CHECK(list.save(path));
+    Ranking copy;
+    CHECK(copy.load(path) && copy.count == 10);
+    CHECK(copy.rows[1].name == "甲" && copy.rows[2].name == "乙");
+    QFile bad(path);
+    CHECK(bad.open(QIODevice::WriteOnly));
+    bad.write("[{}]");
+    bad.close();
+    CHECK(!copy.load(path) && copy.count == 10);
+    CHECK(!copy.save(path + "/blocked.json"));
+}
+
+static void itemChecks() {
+    MockGame game(false, 19);
+    Turn t;
+    for (int r = 0; r < N; ++r)
+        for (int c = 0; c < N; ++c) {
+            State start = game.start();
+            CHECK(!game.useItem(Bomb, {-1, 0}, t));
+            CHECK(game.useItem(Bomb, {r,c}, t));
+            int height = (r == 0 || r == N-1) ? 2 : 3;
+            int width = (c == 0 || c == N-1) ? 2 : 3;
+            CHECK(int(t.rounds[0].clear.size()) == height * width);
+            CHECK(t.rounds[0].points == 30 * height * width);
+            CHECK(!game.useItem(Bomb, {r,c}, t));
+            Playback p;
+            p.reset(start);
+            p.playItem(t);
+            int guard = 0;
+            while (p.busy()) {
+                CHECK(++guard < 5000);
+                if (p.phase == Playback::Rest && p.index + 1 == t.rounds.size() && !t.shuffled)
+                    CHECK(p.shown.board == t.finalState.board);
+                p.advance(37);
+            }
+            CHECK(p.shown.score == t.finalState.score && p.shown.steps == start.steps);
+            CHECK(MockGame::matches(p.shown.board).empty());
+        }
+    MockGame fixed(true);
+    fixed.start();
+    for (int i = 0; i < ItemCount; ++i)
+        CHECK(!fixed.useItem(Item(i), {0,0}, t));
+}
+
 class WindowTest {
   public:
     static void run() {
@@ -161,6 +224,7 @@ class WindowTest {
         press(help.center());
         cell(0, 0);
         CHECK(w.rules && !w.selected.valid());
+        capture("rules");
         press(overlay::accept.center());
         CHECK(!w.rules);
         cell(3, 3);
@@ -178,11 +242,102 @@ class WindowTest {
         cell(3, 3);
         drain();
         CHECK(w.finished);
+        // 演示只能查看榜单，不能提交。
+        QTimer::singleShot(0, []() {
+            QWidget *dlg = QApplication::activeModalWidget();
+            CHECK(dlg && !dlg->findChild<QLineEdit *>("nickname"));
+            dlg->close();
+        });
+        press(overlay::rank.center());
+        CHECK(!w.submitted);
+        press(overlay::back.center());
+        CHECK(!w.demo);
+        press(items[ExtraSteps].center());
+        press(items[ExtraSteps].center());
+        CHECK(w.anim.shown.steps == 21);
+        press(items[Refresh].center());
+        CHECK(w.anim.busy());
+        press(items[Bomb].center());
+        CHECK(!w.armed);
+        drain();
+        CHECK(w.anim.shown.steps == 21 && w.engine().hint());
+        press(items[Bomb].center());
+        press(items[Bomb].center());
+        CHECK(!w.spent[Bomb] && !w.armed);
+        press(items[Bomb].center());
+        cell(0,0);
+        drain();
+        CHECK(w.spent[Bomb] && w.score >= 120 && w.anim.shown.steps == 21);
+        w.restart();
+        CHECK(!w.spent[Bomb] && !w.spent[Refresh] && !w.spent[ExtraSteps]);
+        // 用正常交换走完胜负两种结局，所有成绩写入隔离的测试目录。
+        bool win = false, lose = false;
+        for (int n = 0; n < 100 && !(win && lose); ++n) {
+            w.restart();
+            for (int i = 0; !w.finished; ++i) {
+                CHECK(i < 18);
+                w.showHint();
+                CHECK(w.suggestion);
+                Pair move = *w.suggestion;
+                w.click(move.first);
+                w.click(move.second);
+                drain();
+            }
+            if (w.anim.shown.result == Result::Win) {
+                win = true;
+                capture("win");
+            } else {
+                lose = true;
+                capture("lose");
+            }
+        }
+        CHECK(win && lose);
+        QTimer::singleShot(0, []() {
+            QWidget *dlg = QApplication::activeModalWidget();
+            CHECK(dlg && dlg->findChild<QLineEdit *>("nickname"));
+            dlg->close();
+        });
+        press(overlay::rankBox(false).center());
+        CHECK(!w.submitted);
+        QTimer::singleShot(0, []() {
+            QWidget *dlg = QApplication::activeModalWidget();
+            CHECK(dlg);
+            QLineEdit *name = dlg->findChild<QLineEdit *>("nickname");
+            QPushButton *submit = dlg->findChild<QPushButton *>("submit");
+            QTableWidget *table = dlg->findChild<QTableWidget *>();
+            CHECK(name && submit && table);
+            submit->click();
+            CHECK(table->rowCount() == 0);
+            name->setText("测试玩家");
+            CHECK(dlg->grab().save("submit.png"));
+            submit->click();
+            submit->click();
+            CHECK(table->rowCount() == 1);
+            dlg->close();
+        });
+        press(overlay::rankBox(false).center());
+        CHECK(w.submitted);
+        QTimer::singleShot(0, []() {
+            QWidget *dlg = QApplication::activeModalWidget();
+            CHECK(dlg && !dlg->findChild<QLineEdit *>("nickname"));
+            CHECK(dlg->findChild<QTableWidget *>()->rowCount() == 1);
+            CHECK(dlg->grab().save("rank.png"));
+            dlg->close();
+        });
+        press(overlay::rankBox(false).center());
+        press(overlay::retryBox(false,false).center());
+        CHECK(!w.finished && !w.submitted && w.score == 0);
     }
 };
 } // namespace gems
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);
+    QTemporaryDir isolated;
+    CHECK(isolated.isValid());
+    qputenv("GEM_SCORE_DIR", isolated.path().toUtf8());
+    gems::rankingChecks();
+    gems::itemChecks();
     gems::audioCheck();
     gems::games();
     gems::MockGame demo(true, 1);

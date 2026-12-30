@@ -55,8 +55,19 @@ void GameWindow::drawHud(QPainter &p) {
     glow(p, {348, 425}, 23, QColor(255, 188, 53, 180));
     star(p, {348, 425}, 18, gold);
     text(p, {35, 442, 350, 38}, QString("目标  %1").arg(anim.shown.target), 22, light, "STZhongsong");
-    caption(518, "剩余步数");
-    text(p, {20, 539, 380, 70}, QString::number(anim.shown.steps), 60, white, "Cambria", true);
+    button(p, rankButton, "排行榜", rankButton.contains(mouse));
+    text(p, {30, 487, 200, 58}, "剩余步数", 25, gold);
+    text(p, {220, 487, 145, 58}, QString::number(anim.shown.steps), 48, white, "Cambria", true);
+    if (demo) {
+        text(p, {50, 566, 320, 46}, "演示模式  ·  道具停用", 19, light);
+    } else {
+        QString labels[ItemCount] = {armed ? "取消" : "炸弹", "刷新", "+3 步"};
+        for (int i = 0; i < ItemCount; ++i) {
+            p.setOpacity(spent[i] ? .45 : 1);
+            button(p, items[i], spent[i] ? "已用" : labels[i], items[i].contains(mouse), i == Bomb && armed);
+        }
+        p.setOpacity(1);
+    }
     button(p, help, "规则", help.contains(mouse));
     button(p, hint, "提示", hint.contains(mouse));
     button(p, reset, "重开", reset.contains(mouse));

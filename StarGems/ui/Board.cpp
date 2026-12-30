@@ -107,6 +107,9 @@ void GameWindow::drawBoard(QPainter &p) {
             bool hot = !anim.busy() && hover == cell;
             bool marked =
                 !anim.busy() && suggestion && (cell == suggestion->first || cell == suggestion->second);
+            // 落点靠边时预览范围自动裁到棋盘内。
+            if (armed && hover.valid() && std::abs(r - hover.r) <= 1 && std::abs(c - hover.c) <= 1)
+                p.fillRect(box, QColor(255, 120, 46, 110));
             if (hot)
                 p.fillRect(box, QColor(155, 200, 255, 35));
             if (swap && (cell == a || cell == b))

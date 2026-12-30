@@ -28,6 +28,11 @@ class GameWindow : public QWidget {
     Effects effects;
     Sound sound;
     bool demo = false, rules = false, finished = false;
+    bool armed = false, submitted = false, manualShuffle = false;
+    bool spent[ItemCount] = {};
+    QString player;
+    void useItem(Item item, Cell at = {});
+    void openRanking();
     Cell selected, hover;
     QPointF mouse{-1, -1};
     QPixmap sky, stones[7], shines[7];
